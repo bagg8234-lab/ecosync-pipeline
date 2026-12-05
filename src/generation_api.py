@@ -45,7 +45,7 @@ def get_solar_generation() -> list[dict]:
         ]
 
         if city_data:
-          amgo = float(city_data[0].get('amgo', 0))
+          amgo = float(city_data[0].get('amgo', 0)) * 1000 # KPX 발전량 단위는 MWh, 파이프라인은 kWh 기준
         else:
           amgo = 0.0
 
