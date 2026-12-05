@@ -4,6 +4,8 @@ from datetime import datetime
 import psycopg2
 from db_client import get_connection
 
+REASON_NO_GENERATION = "발전 데이터 미수신"
+REASON_SHORTAGE = "공급 가용량 부족"
 
 def haversine(lat1, lon1, lat2, lon2) -> float:
     """
@@ -100,6 +102,7 @@ def match_generation_to_demand(generation_list: list[dict], demand_list: list[di
                 if needed <= 0:
                     break
 
+        reason = REASON_NO_GENERATION if not day_generation else REASON_SHORTAGE
         # 매칭 실패 감지 — 이 날짜 그룹 안에서 수요가 남아있으면 에러 로그
         for demand in day_demand:
             matched_total = sum(
@@ -114,7 +117,7 @@ def match_generation_to_demand(generation_list: list[dict], demand_list: list[di
                     "demand_kwh": demand['demand_kwh'],
                     "unmatched_kwh": round(remaining, 2),
                     "trade_date": trade_date,
-                    "reason": "공급 가용량 부족",
+                    "reason": reason,
                 })
 
     return trades, unmatched
@@ -139,6 +142,7 @@ def save_trades(trades: list[dict], unmatched: list[dict]):
             matched_at TIMESTAMP
         )
     """)
+    cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS trade_date DATE")
 
     for trade in trades:
         cur.execute("""
@@ -162,6 +166,7 @@ def save_trades(trades: list[dict], unmatched: list[dict]):
             created_at TIMESTAMP DEFAULT NOW()
         )
     """)
+    cur.execute("ALTER TABLE matching_errors ADD COLUMN IF NOT EXISTS trade_date DATE")
 
     for item in unmatched:
         cur.execute("""
