@@ -182,7 +182,11 @@
 
 **리플레이 Producer (`replay_producer.py`)** — KPX 실제 하루치 발전량을 오늘 날짜로 옮겨, 가상 시계(가상 1시간 = 실제 2초)로 0시부터 재생합니다. 값과 시간 패턴은 실제 그대로이고, 일부(기본 20%)는 일부러 2~3시간 늦게·순서를 섞어 보내 지연 판정을 검증합니다. 주입한 지연 id는 `logs/replay_summary.json`에 남습니다.
 
-검증 결과 (`tests/test_replay_e2e.py`, KPX 형태의 테스트 데이터·로컬 PostgreSQL): 발전량 120건 중 지연 주입 23건 → 지연 판정 23건, 거래 76건 중 지연분 사용 0건, 마트 `late_generation_kwh` = 주입한 지연 발전량 합
+**검증 결과** — 실제 KPX 발전량 하루치를 리플레이(seed 42, 지연 비율 20%)해 파이프라인에 흘려보낸 결과, 발전량 120건 중 일부러 늦게 보낸 23건이 모두 지연으로 판정됐고, 지연 데이터가 쓰인 거래는 0건이었습니다.
+
+![replay-summary](docs/images/replay-summary.png)
+![late-data-query](docs/images/late-data-query.png)
+![late-data-status](docs/images/late-data-status.png)
 
 ---
 

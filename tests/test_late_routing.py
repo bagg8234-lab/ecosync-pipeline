@@ -27,7 +27,7 @@ def _gen(id_, ts, is_late=None):
 @patch("pipeline.upload_raw_data")
 @patch("pipeline.upsert_generation")
 @patch("pipeline.validate_generation_stats", return_value=(True, [], None))
-def test_late_record_is_saved_but_not_sent_to_matching(_ge, mock_upsert, mock_upload, mock_dlq):
+def test_late_record_saved_not_matched(_ge, mock_upsert, mock_upload, mock_dlq):
     on_time = _gen("gen-on-time", "2026-12-01T10:00:00", is_late=False)
     late = _gen("gen-late", "2026-12-01T07:00:00", is_late=True)
     target_buffer = []
@@ -42,7 +42,7 @@ def test_late_record_is_saved_but_not_sent_to_matching(_ge, mock_upsert, mock_up
 
 
 @patch("pipeline.send_to_dlq")
-def test_process_generation_marks_lateness_from_arrival_time(_dlq):
+def test_marks_lateness_by_arrival_time(_dlq):
     buffer = []
     arrived = datetime(2026, 12, 1, 12, 30, tzinfo=EVENT_TZ)
 
@@ -54,7 +54,7 @@ def test_process_generation_marks_lateness_from_arrival_time(_dlq):
 
 
 @patch("pipeline.send_to_dlq")
-def test_invalid_timestamp_goes_to_dlq_as_data_error(mock_dlq):
+def test_bad_timestamp_to_dlq_data_error(mock_dlq):
     buffer = []
     pipeline.process_generation(_gen("bad", "어제 오후"), buffer, datetime.now(EVENT_TZ))
 
