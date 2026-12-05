@@ -34,7 +34,7 @@ def test_record_arriving_after_threshold_is_late():
 
 
 def test_exactly_threshold_is_not_late():
-    """기준과 같으면 아직 늦지 않은 것으로 본다 (초과일 때만 지연)."""
+    """경계값 테스트 - 기준(60분)과 딱 같을 때"""
     record = mark_lateness(_record("2026-12-01T10:00:00"), _kst(2026, 12, 1, 11, 0), THRESHOLD)
     assert record["is_late"] is False
 
@@ -51,6 +51,7 @@ def test_naive_timestamp_is_read_as_kst():
 
 
 def test_arrived_at_is_stored_as_kst_without_timezone():
+    """ utc가 한국 시간으로 변환 잘 되는지 테스트"""
     arrived_utc = datetime(2026, 12, 1, 1, 30, tzinfo=timezone.utc)
     record = mark_lateness(_record("2026-12-01T10:00:00"), arrived_utc, THRESHOLD)
     assert record["arrived_at"] == "2026-12-01T10:30:00"
