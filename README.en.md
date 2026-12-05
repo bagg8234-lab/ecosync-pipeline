@@ -79,11 +79,15 @@ Built with a **local validation → cloud migration** strategy.
    ↙              ↘
 [data_error DLQ]   [Buffer (batches of 10)]
 (manual review)         ↓
-                   [Great Expectations]  ← batch-level statistical validation (distribution/outliers)
+                   [Great Expectations]  ← batch-level value checks (range/null)
                    ↙              ↘
-            [data_error DLQ]   [PostgreSQL + MinIO]
+            [data_error DLQ]   [PostgreSQL + MinIO]  ← raw records saved whether late or not
             (manual review)          ↓
-                                [Matching Engine]      ← Haversine distance-based
+                               [Lateness check]  ← arrival time - event time > 1 hour?
+                               ↙         ↘
+                       (on time)          (late) excluded from matching, is_late flagged
+                           ↓                  → counted only in mart late_generation_kwh
+                                [Matching Engine]      ← Haversine distance, within the same date
                                      ↓
                             [Dynamic Pricing]  ← Weather API + KPX SMP
                                      ↓
@@ -129,7 +133,8 @@ Connection failure                Other (constraint violations, etc.)
 
 **1. Data Integrity Validation**
 - **Stage 1 (record-level)** Pydantic — immediate type/range/required-field validation (blocks negative generation values, nulls)
-- **Stage 2 (batch-level, on every 10 records)** Great Expectations — statistical outlier detection against the overall distribution (can still catch records that passed Pydantic)
+- **Stage 2 (batch-level, on every 10 records)** Great Expectations — generation/demand within 0–10,000 kWh, value and city not null
+  - The current rules are the same value-level checks as Pydantic, so records that passed Pydantic are not caught again here. Replacing them with batch-level rules (per-city missing ratio, duplicate ids within a batch) is still to do.
 - A failure at either stage → isolated to the `data_error` DLQ (manual review, logged only, not reprocessed)
 - **Stage 3 (storage)** Classified by exception type on DB/MinIO write
   - Connection failures (`psycopg2.OperationalError`, `botocore.EndpointConnectionError`) → recoverable on retry, so classified as `system_error`
@@ -150,17 +155,32 @@ Connection failure                Other (constraint violations, etc.)
 - Price computed from solar radiation coefficient × supply-demand ratio × temperature adjustment
 
 **4. Real Data Integration**
-- KPX (Korea Power Exchange) solar generation API (by region, by hour)
+- KPX (Korea Power Exchange) solar generation API (by region, by hour) — delivered weeks late (61 days at the time of checking), so real-time processing is verified by replaying it with the replay producer (see 6 below)
 - KPX SMP (System Marginal Price) API
 - Demand data remains dummy data due to the absence of a public API
 
 **5. Data Quality Alerts**
-- **Freshness check** — The KPX generation API is documented as "real-time," but in practice it turned out to update in batches, with the latest data frozen at a point 61 days in the past. Added a check that raises a dashboard warning whenever the gap between the latest data timestamp and the current time exceeds a threshold (7 days) (`dashboard.py`; see the dashboard screenshot above)
+- **Freshness check** — The KPX generation API is documented as "real-time," but in practice it turned out to update in batches, with the latest data frozen 61 days in the past at the time of checking. Added a check that raises a dashboard warning whenever the gap between the latest data timestamp and the current time exceeds a threshold (7 days) (`dashboard.py`; see the dashboard screenshot above)
 - **Completeness check** — Confirmed that even when an API call succeeds (no error returned), a partial failure can occur where a given city's fields come back entirely empty. Added a check that raises a warning when any required per-city column contains a missing value
 
   ![completeness-alert](docs/images/completeness-alert.png)
 
 - Both checks start from the same premise: "the request succeeded" and "the data is correct/complete" are two different questions
+
+**6. Late Data Handling (detect → exclude → correct → display)**
+
+Real-time matching allocates power that exists *now*, so late data must not be used there. The daily record answers "how much was actually generated that day," so late data must still be kept. Late data is therefore excluded from matching but kept in the record.
+
+| Step | What happens | Code |
+| :--- | :--- | :--- |
+| Detect | arrival time (Kafka record timestamp) − event time (`timestamp`) | `lateness.py` |
+| Exclude | over 1 hour (`LATE_THRESHOLD_MINUTES`) → saved, then kept out of the matching buffer, `is_late=TRUE` | `pipeline.py` |
+| Correct | mart reloaded by event time (`trade_date`); late data counted in `late_generation_kwh` | `sql/daily_city_trading_summary_upsert.sql` |
+| Display | generation status (ok / late only / missing), separate unmatched reasons (no generation data / supply shortage), match rate NULL when undeterminable | `matching_engine.py`, `dashboard.py` |
+
+**Replay producer (`replay_producer.py`)** — replays one real day of KPX generation on today's date with a simulated clock (1 simulated hour = 2 real seconds). Values and hourly pattern are real; a share of records (20% by default) is deliberately sent 2–3 hours late and out of order to exercise the lateness check. Injected late ids are written to `logs/replay_summary.json`.
+
+Verification (`tests/test_replay_e2e.py`, KPX-shaped test data, local PostgreSQL): of 120 generation records, 23 injected late → 23 flagged late; 0 of 76 trades used late data; mart `late_generation_kwh` equals the injected late generation total.
 
 ---
 
@@ -187,14 +207,19 @@ matching_errors ─┘
 | `total_generation_kwh`, `total_demand_kwh` | Daily total generation/consumption |
 | `matched_trade_count`, `matched_kwh` | Successful match count/volume |
 | `unmatched_error_count`, `unmatched_kwh` | Failed match count/volume |
-| `match_rate_kwh_pct`, `match_rate_count_pct` | Match rate (computed once in the mart, reused by every screen) |
+| `match_rate_kwh_pct`, `match_rate_count_pct` | Match rate (computed once in the mart, reused by every screen); unmatched volume caused by missing generation data is excluded from the denominator |
+| `late_generation_kwh` | Generation that arrived too late for real-time matching (included in total generation) |
+| `generation_status` | Generation data status: `ok` / `late` (late data only) / `missing` |
+| `unmatched_missing_data_kwh` | Unmatched demand caused by missing generation data |
+
+All dates are event-time dates. `trades` and `matching_errors` are grouped by the date the data occurred (`trade_date`), not by processing time (`matched_at`, `created_at`).
 
 Used FULL OUTER JOIN + COALESCE to safely default to 0 when only some of the raw tables have data for a given day, and set the match-rate denominator to NULL when it would be zero, to prevent divide-by-zero errors.
 
 ### What building the mart revealed
 
-1. **The matching engine doesn't only use "today's generation"** — because it also draws on previously accumulated, unmatched generation inventory, trades can still occur on a day when generation is 0.
-2. **A data-freshness issue in the KPX generation API** — the public data portal listed the "update frequency" as "real-time," but validating the actual API response showed the latest data was frozen at a point 61 days behind the current time. A freshness check was subsequently added to the dashboard, raising a warning whenever the delay exceeds a threshold (7 days). (See the [Velog post] for the validation process and detailed root cause.)
+1. **The matching engine was running on processing time (event-time bug)** — while backfilling, a row showed 0 generation but 30 trades (Daegu, 2026-06-27). The first hypothesis, that it reused older unmatched generation, was rejected because no such logic exists in the code. The real cause was that matching ignored dates and ran as soon as each buffer held 10 records. It now groups by `trade_date` from the record timestamp and matches only within the same date; records from different dates produce 0 matches, and same-date records match normally.
+2. **A data-freshness issue in the KPX generation API** — the public data portal listed the "update frequency" as "real-time," but validating the actual API response showed that, at the time of checking, the latest data was frozen 61 days behind the current time. A freshness check was subsequently added to the dashboard, raising a warning whenever the delay exceeds a threshold (7 days). (See the [Velog post] for the validation process and detailed root cause.)
 
 ### How to run
 
@@ -230,6 +255,9 @@ docker exec -it ecosync-app python src/run_daily_mart_batch.py
 ## Azure Migration (`azure` branch)
 
 This is the version migrated from the local Docker environment to Azure Cloud.
+
+> The `azure` branch is an earlier snapshot. Great Expectations, the event-time fix, the data mart, unit tests, and late data handling exist only on `main`.
+
 Migration difficulty varied by component. Kafka (→ Event Hubs) and PostgreSQL
 use compatible protocols, so only the connection info in `.env` needed to
 change. MinIO (→ ADLS Gen2), however, uses a completely different API, so the
@@ -320,6 +348,8 @@ ecosync-project/
     ├── smp_api.py
     ├── generation_api.py
     ├── dynamic_pricing.py
+    ├── lateness.py              # lateness check
+    ├── replay_producer.py       # KPX replay + late injection
     ├── pipeline.py
     ├── create_mart_table.py     
     ├── run_daily_mart_batch.py   
@@ -355,6 +385,19 @@ docker exec -it ecosync-app streamlit run src/dashboard.py --server.address=0.0.
 
 Kafka UI: `http://localhost:8080`  
 Streamlit: `http://localhost:8501`
+
+Run with replay (instead of terminal 2):
+```bash
+docker exec -it ecosync-app python src/replay_producer.py --save-snapshot logs/kpx_snapshot.json
+docker exec -it ecosync-app python src/run_daily_mart_batch.py --date $(date +%F)
+```
+
+Tests:
+```bash
+pytest tests                                   # unit tests
+ECOSYNC_TEST_DSN="host=localhost port=5433 dbname=ecosync_test user=user password=password" \
+  pytest tests/test_mart_sql.py tests/test_replay_e2e.py   # needs a real PostgreSQL; drops and recreates tables
+```
 
 ### Azure (`azure` branch)
 
