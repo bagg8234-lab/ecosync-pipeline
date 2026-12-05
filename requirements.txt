@@ -19,3 +19,5 @@ streamlit==1.34.0
 azure-storage-blob
 
 tenacity==8.2.3
+# 지연 판정에서 Asia/Seoul 시간대를 쓰기 위함 (alpine 이미지에는 시간대 DB가 없음)
+tzdata

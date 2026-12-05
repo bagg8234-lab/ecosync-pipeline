@@ -10,7 +10,7 @@ from ge_validator import validate_generation_stats, validate_demand_stats
 from matching_engine import match_generation_to_demand, save_trades
 from db_client import upsert_generation, upsert_demand, create_table
 from minio_client import create_minio_client, create_bucket, upload_raw_data
-
+from lateness import arrival_time_from_kafka, mark_lateness, LATE_THRESHOLD
 
 def create_consumer(topics: list[str]):
     for i in range(5):
@@ -29,22 +29,26 @@ def create_consumer(topics: list[str]):
             time.sleep(5)
     raise Exception("Consumer 연결 실패")
 
-def process_generation(data: dict, gen_pydantic_buffer: list):
+def process_generation(data: dict, gen_pydantic_buffer: list, arrived_at=None):
     is_valid, error = validate_generation(data)
     if not is_valid:
         send_to_dlq(data, error, 'generation', error_type="data_error")
         print(f"❌ 발전량 DLQ [data_error]: {data.get('city')} | {error[:50]}")
         return
+    if arrived_at is not None:
+        mark_lateness(data, arrived_at)
     gen_pydantic_buffer.append(data)
     print(f"✅ Pydantic 통과 (GE 대기): {data['city']} | {data['generation_kwh']} kWh")
 
 
-def process_demand(data: dict, dem_pydantic_buffer: list):
+def process_demand(data: dict, dem_pydantic_buffer: list, arrived_at=None):
     is_valid, error = validate_demand(data)
     if not is_valid:
         send_to_dlq(data, error, 'demand', error_type="data_error")
         print(f"❌ 소비량 DLQ [data_error]: {data.get('city')} | {error[:50]}")
         return
+    if arrived_at is not None:
+        mark_lateness(data, arrived_at)
     dem_pydantic_buffer.append(data)
     print(f"✅ Pydantic 통과 (GE 대기): {data['city']} | {data['demand_kwh']} kWh")
 
@@ -115,6 +119,9 @@ def process_ge_batch(pydantic_buffer: list, data_type: str, minio_client, target
             send_to_dlq(record, f"MinIO 저장 실패: {str(e)}", data_type, error_type="data_error")
             print(f"❌ {data_type} DLQ [data_error]: MinIO 오류 | {str(e)[:50]}")
             continue
+        if record.get('is_late'):
+            print(f"⏰ {data_type} 지연 데이터: {record.get('city')} | {record.get('timestamp')}")
+            continue
         target_buffer.append(record)
         print(f"✅ {data_type} 최종 저장: {record.get('city')}")
 
@@ -132,14 +139,16 @@ def run_pipeline():
     BATCH_SIZE = 10
     print(f"토픽 구독 중: generation, demand")
     print(f"배치 사이즈: {BATCH_SIZE}개\n")
+    print(f"지연 기준: {LATE_THRESHOLD} (초과 시 매칭 제외)\n")
     for message in consumer:
         topic = message.topic
         data = message.value
+        arrived_at = arrival_time_from_kafka(message.timestamp)
         if topic == 'generation':
-            process_generation(data, gen_pydantic_buffer)
+            process_generation(data, gen_pydantic_buffer, arrived_at)
         elif topic == 'demand':
-            process_demand(data, dem_pydantic_buffer)   
-            
+            process_demand(data, dem_pydantic_buffer, arrived_at)   
+
         # GE 배치 크기만큼 쌓이면 통계 검증 실행
         if len(gen_pydantic_buffer) >= GE_BATCH_SIZE:
             process_ge_batch(gen_pydantic_buffer, 'generation', minio_client, gen_buffer)

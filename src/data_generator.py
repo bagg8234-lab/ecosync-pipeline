@@ -47,13 +47,13 @@ def generate_generation_data(num_records: int=10) -> list[dict]: # 기본 값 10
         })
     return records
 
-def generate_demand_data(num_records: int=10) -> list[dict]:
+def generate_demand_data(num_records: int=10, at: datetime = None) -> list[dict]:
     """
     전력 수요 더미 데이터 생성
     - 시간대별 패턴 방영(출퇴근 시간에 수요 증가)
     """
     records = []
-    now = datetime.now()
+    now = at if at is not None else datetime.now()
     hour = now.hour
 
     # 시간대별 패턴 설정

@@ -2,6 +2,15 @@ from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from typing import Optional
 
+def _iso_timestamp(v: str) -> str:
+    """ISO 8601 형식인지 확인 (예: 2026-05-31T15:30:00)."""
+    try:
+        datetime.fromisoformat(v)
+    except (ValueError, TypeError):
+        raise ValueError(f"timestamp는 ISO 8601 형식이어야 합니다.: {v!r}")
+    
+    return v
+
 # 발전량 데이터 스키마
 class GenerationData(BaseModel):
     id : str
@@ -11,7 +20,11 @@ class GenerationData(BaseModel):
     location_lon: float = Field(ge=-180, le=180) # 경도 범위 -180 ~ 180
     generation_kwh: float = Field(ge=0) # 음수 발전량 차단
 
-    @field_validator('generation_kwh')
+    @field_validator('timestamp')
+    def check_timestamp(cls, v):
+        return _iso_timestamp(v)
+    
+    @field_validator('generation_kwh') 
     def check_generation_range(cls, v):
         if v > 10000: # 현실적인 발전량 범위 설정
             raise ValueError('발전량은 0에서 10,000 kWh 사이여야 합니다.')
@@ -25,6 +38,10 @@ class DemandData(BaseModel):
     location_lat: float = Field(ge=-90, le=90) # 위도 범위 -90 ~ 90
     location_lon: float = Field(ge=-180, le=180) # 경도 범위 -180 ~ 180
     demand_kwh: float = Field(ge=0) # 음수 소비량 차단
+
+    @field_validator('timestamp')
+    def check_timestamp(cls, v):
+        return _iso_timestamp(v)
 
     @field_validator('demand_kwh')
     def check_demand_range(cls, v):

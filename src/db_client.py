@@ -10,6 +10,11 @@ def get_connection():
         password=os.getenv('DB_PASSWORD', 'password')
     )
 
+def _with_arrival_fields(data: dict) -> dict:
+    """지연 판정을 거치지 않은 레코드(테스트 스크립트 등)도 저장되도록 기본값을 채운다."""
+    return {"arrived_at": None, "is_late": False, **data}
+
+
 def create_table():
     """테이블 생성 - 초기 실행 시 한 번만 호출"""
     conn = get_connection()
@@ -41,6 +46,11 @@ def create_table():
             )
     """)
 
+    # 지연 데이터 대응: 도착 시각과 지연 여부 (기존 테이블에도 적용되도록 ALTER)
+    for table in ("generation", "demand"):
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP")
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS is_late BOOLEAN DEFAULT FALSE")
+
     conn.commit()
     cur.close()
     conn.close()
@@ -56,12 +66,15 @@ def upsert_generation(data:dict):
     cur = conn.cursor()
 
     cur.execute("""
-        INSERT INTO generation (id, timestamp, city, location_lat, location_lon, generation_kwh)
-        VALUES (%(id)s, %(timestamp)s, %(city)s, %(location_lat)s, %(location_lon)s, %(generation_kwh)s)
+        INSERT INTO generation (id, timestamp, city, location_lat, location_lon, generation_kwh, arrived_at, is_late)
+        VALUES (%(id)s, %(timestamp)s, %(city)s, %(location_lat)s, %(location_lon)s, %(generation_kwh)s,
+                %(arrived_at)s, %(is_late)s)
         ON CONFLICT (id) DO UPDATE SET
             generation_kwh = EXCLUDED.generation_kwh,
-            timestamp = EXCLUDED.timestamp
-    """, data)
+            timestamp = EXCLUDED.timestamp,
+            arrived_at = EXCLUDED.arrived_at,
+            is_late = EXCLUDED.is_late
+    """, _with_arrival_fields(data))
 
     conn.commit()
     cur.close()
@@ -74,12 +87,15 @@ def upsert_demand(data:dict):
     cur = conn.cursor()
 
     cur.execute("""
-        INSERT INTO demand (id, timestamp, city, location_lat, location_lon, demand_kwh)
-        VALUES (%(id)s, %(timestamp)s, %(city)s, %(location_lat)s, %(location_lon)s, %(demand_kwh)s)
+        INSERT INTO demand (id, timestamp, city, location_lat, location_lon, demand_kwh, arrived_at, is_late)
+        VALUES (%(id)s, %(timestamp)s, %(city)s, %(location_lat)s, %(location_lon)s, %(demand_kwh)s,
+                %(arrived_at)s, %(is_late)s)
         ON CONFLICT (id) DO UPDATE SET
             demand_kwh = EXCLUDED.demand_kwh,
-            timestamp = EXCLUDED.timestamp
-    """, data)
+            timestamp = EXCLUDED.timestamp,
+            arrived_at = EXCLUDED.arrived_at,
+            is_late = EXCLUDED.is_late
+    """, _with_arrival_fields(data))
 
     conn.commit()
     cur.close()

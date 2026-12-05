@@ -8,6 +8,10 @@
 --   위험이 있다. 일자(city, date) 단위로 미리 집계해두어 모든 화면이
 --   동일한 시간 경계·동일한 계산 로직을 참조하도록 한다.
 --
+--   모든 날짜는 event time(데이터가 실제로 발생한 날짜) 기준이다.
+--   처리 시점(matched_at, created_at) 기준으로 묶으면 늦게 처리된 데이터가
+--   엉뚱한 날짜에 집계된다.
+--
 -- 생성 방법:
 --   docker exec -it ecosync-app python src/create_mart_table.py
 -- ============================================================
@@ -27,7 +31,6 @@ CREATE TABLE IF NOT EXISTS daily_city_trading_summary (
     unmatched_error_count      INT    DEFAULT 0,
     unmatched_kwh              FLOAT  DEFAULT 0,
 
-    -- 파생 지표: 모든 대시보드/리포트가 재계산하지 않고 이 값만 참조
     match_rate_kwh_pct         FLOAT,
     match_rate_count_pct       FLOAT,
 
@@ -35,3 +38,16 @@ CREATE TABLE IF NOT EXISTS daily_city_trading_summary (
 
     PRIMARY KEY (summary_date, city)
 );
+
+
+-- 늦게 도착해서 실시간 매칭에 쓰이지 못한 발전량 (total_generation_kwh에 포함됨)
+ALTER TABLE daily_city_trading_summary
+    ADD COLUMN IF NOT EXISTS late_generation_kwh FLOAT DEFAULT 0;
+
+-- 발전 데이터 상태: ok(제때 도착한 데이터 있음) / late(늦게 도착한 데이터만 있음) / missing(없음)
+ALTER TABLE daily_city_trading_summary
+    ADD COLUMN IF NOT EXISTS generation_status VARCHAR(10);
+
+-- 미매칭 중 "그 날짜 발전 데이터가 없어서" 생긴 양 (공급 부족과 구분)
+ALTER TABLE daily_city_trading_summary
+    ADD COLUMN IF NOT EXISTS unmatched_missing_data_kwh FLOAT DEFAULT 0;
