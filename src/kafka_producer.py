@@ -36,7 +36,7 @@ def publish_generation_data():
         return
     for record in data:
         formatted = {
-            "id": f"kpx-{record['city']}-{record['hour']}",
+            "id": f"kpx-{record['city']}-{record['trade_date']}-{record['hour']:02d}",
             "timestamp": f"{record['trade_date']}T{record['hour']:02d}:00:00",
             "city": record['city'],
             "location_lat": CITY_COORDS[record['city']]['lat'],
