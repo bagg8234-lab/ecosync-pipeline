@@ -73,7 +73,7 @@ def build_hourly_table(items: list[dict]) -> tuple[str, dict]:
         if city is None or item.get("tradeYmd") != source_date:
             continue
         hour = int(item["tradeNo"]) % 24
-        table[(city, hour)] = float(item.get("amgo") or 0)
+        table[(city, hour)] = float(item.get("amgo") or 0) * 1000  # kW → kWh
     return source_date, table
 
 

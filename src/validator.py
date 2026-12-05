@@ -2,6 +2,9 @@ from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from typing import Optional
 
+# 발전량 상한: 리플레이 데이터(KPX 원본 하루치, 5개 도시) 최댓값 부산 114.6 MWh의 약 2배.
+MAX_GENERATION_KWH = 250_000
+
 def _iso_timestamp(v: str) -> str:
     """ISO 8601 형식인지 확인 (예: 2026-05-31T15:30:00)."""
     try:
@@ -24,12 +27,12 @@ class GenerationData(BaseModel):
     def check_timestamp(cls, v):
         return _iso_timestamp(v)
     
-    @field_validator('generation_kwh') 
+    @field_validator('generation_kwh')
     def check_generation_range(cls, v):
-        if v > 10000: # 현실적인 발전량 범위 설정
-            raise ValueError('발전량은 0에서 10,000 kWh 사이여야 합니다.')
+        if v > MAX_GENERATION_KWH:
+            raise ValueError(f'발전량은 0에서 {MAX_GENERATION_KWH:,} kWh 사이여야 합니다.')
         return v
-    
+
 # 소비량 데이터 스키마
 class DemandData(BaseModel):
     id : str

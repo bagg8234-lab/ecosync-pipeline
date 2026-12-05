@@ -187,6 +187,46 @@ else:
     st.info("선택한 기간에 마트 데이터가 없어요.")
 
 
+# ------------------------------------------------------------
+# 발전 데이터 상태 — "데이터가 안 옴"과 "공급이 0"을 구분해서 보여준다.
+# 둘 다 발전량 0·매칭률 0%로 보이면 지연을 공급 부족으로 잘못 해석하게 된다.
+#   정상: 제때 도착한 발전 데이터가 있음
+#   지연분만 있음: 늦게 도착한 데이터만 있음 (매칭에는 쓰이지 않음)
+#   미수신: 그 날짜·도시 발전 데이터가 없음 → 매칭률은 판단 불가(빈칸)
+# ------------------------------------------------------------
+st.header("⏰ 발전 데이터 상태 (일자·도시별)")
+if not mart_df.empty and 'generation_status' in mart_df.columns:
+    STATUS_LABEL = {'ok': '정상', 'late': '지연분만 있음', 'missing': '미수신'}
+    status_df = mart_df[[
+        'summary_date', 'city', 'generation_status',
+        'total_generation_kwh', 'late_generation_kwh',
+        'unmatched_missing_data_kwh', 'match_rate_kwh_pct',
+    ]].copy()
+    status_df['generation_status'] = status_df['generation_status'].map(STATUS_LABEL).fillna('-')
+    status_df.columns = [
+        '날짜', '도시', '발전 데이터 상태',
+        '총 발전량(kWh)', '지연 도착 발전량(kWh)',
+        '미수신으로 못 맞춘 수요(kWh)', '매칭률(kWh, %)',
+    ]
+    st.dataframe(status_df, use_container_width=True, hide_index=True)
+
+    late_kwh = mart_df['late_generation_kwh'].fillna(0).sum()
+    missing_rows = int((mart_df['generation_status'] == 'missing').sum())
+    if late_kwh > 0:
+        st.warning(
+            f"⚠️ 늦게 도착해서 실시간 매칭에 쓰이지 못한 발전량이 {late_kwh:,.1f} kWh 있어요. "
+            f"발전 기록(총 발전량)에는 포함돼 있어요."
+        )
+    if missing_rows > 0:
+        st.warning(
+            f"⚠️ 발전 데이터가 없는 일자·도시가 {missing_rows}건 있어요. "
+            f"이 경우 매칭률은 공급 부족이 아니라 판단 불가로 비워 둡니다."
+        )
+else:
+    st.info("선택한 기간에 마트 데이터가 없거나, 마트 테이블이 아직 갱신되지 않았어요. "
+            "create_mart_table.py를 다시 실행해 주세요.")
+
+
 # 4. 최근 거래 체결 현황
 st.header("🔄 최근 거래 체결 현황 (최근 50건)")
 trades_df = load_trades()
@@ -225,9 +265,17 @@ if not mart_df.empty:
     })
     st.bar_chart(chart_data.set_index("상태"))
 
-    # 매칭률도 마트에서 이미 계산된 값을 그대로 사용
-    if total > 0:
-        overall_match_rate = round(trades_count / total * 100, 2)
-        st.caption(f"기간 내 매칭 성공률: {overall_match_rate}%")
+    # 매칭률: "발전 데이터 미수신"으로 못 맞춘 양은 분모에서 뺀다 (마트 계산과 같은 기준)
+    matched_kwh = mart_df['matched_kwh'].fillna(0).sum()
+    unmatched_kwh = mart_df['unmatched_kwh'].fillna(0).sum()
+    missing_kwh = mart_df.get('unmatched_missing_data_kwh', pd.Series(dtype=float)).fillna(0).sum()
+    judgeable_kwh = matched_kwh + unmatched_kwh - missing_kwh
+    if judgeable_kwh > 0:
+        st.caption(
+            f"기간 내 매칭률(kWh): {matched_kwh / judgeable_kwh * 100:.2f}% "
+            f"— 발전 데이터 미수신으로 못 맞춘 {missing_kwh:,.1f} kWh는 제외"
+        )
+    elif total > 0:
+        st.caption("기간 내 매칭률: 판단 불가 (발전 데이터 미수신)")
 else:
     st.info("선택한 기간에 마트 데이터가 없어요.")

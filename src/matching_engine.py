@@ -5,7 +5,7 @@ import psycopg2
 from db_client import get_connection
 
 REASON_NO_GENERATION = "발전 데이터 미수신"
-REASON_SHORTAGE = "공급 가용량 부족"
+REASON_SHORTAGE = "발전 공급량 부족"
 
 def haversine(lat1, lon1, lat2, lon2) -> float:
     """

@@ -25,8 +25,8 @@ def test_hourly_table_uses_latest_date_and_known_cities():
     source_date, table = build_hourly_table(_items())
     assert source_date == "20261002"
     assert len(table) == 5 * 24              # 제주도는 대상 도시가 아님
-    assert table[("서울", 12)] == 24.0        # 최근 날짜(2.0 * 12) 값
-    assert table[("서울", 0)] == 48.0         # tradeNo 24 → 0시
+    assert table[("서울", 12)] == 24000.0        # 최근 날짜(2.0 * 12) 값
+    assert table[("서울", 0)] == 48000.0         # tradeNo 24 → 0시
 
 
 def test_no_late_injection_means_everything_arrives_within_ten_minutes():
@@ -59,7 +59,7 @@ def test_ids_include_replay_date_and_values_are_real_kpx_values():
     seoul = [p[2] for p in plan if p[1] == "generation" and p[2]["city"] == "서울"][0]
     assert seoul["id"] == "kpx-서울-2026-12-01-12"
     assert seoul["timestamp"] == "2026-12-01T12:00:00"
-    assert seoul["generation_kwh"] == 24.0
+    assert seoul["generation_kwh"] == 24000.0
 
 
 def test_demand_is_generated_for_each_replayed_hour_on_replay_date():

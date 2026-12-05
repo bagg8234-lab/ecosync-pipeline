@@ -180,7 +180,11 @@ Real-time matching allocates power that exists *now*, so late data must not be u
 
 **Replay producer (`replay_producer.py`)** — replays one real day of KPX generation on today's date with a simulated clock (1 simulated hour = 2 real seconds). Values and hourly pattern are real; a share of records (20% by default) is deliberately sent 2–3 hours late and out of order to exercise the lateness check. Injected late ids are written to `logs/replay_summary.json`.
 
-Verification (`tests/test_replay_e2e.py`, KPX-shaped test data, local PostgreSQL): of 120 generation records, 23 injected late → 23 flagged late; 0 of 76 trades used late data; mart `late_generation_kwh` equals the injected late generation total.
+**Verification** — Replaying one real day of KPX generation (seed 42, 20% late ratio) through the pipeline: all 23 of the 120 generation records sent late were flagged late, and no trade used late data.
+
+![replay-summary](docs/images/replay-summary.png)
+![late-data-query](docs/images/late-data-query.png)
+![late-data-status](docs/images/late-data-status.png)
 
 ---
 

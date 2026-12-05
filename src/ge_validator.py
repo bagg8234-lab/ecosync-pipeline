@@ -2,6 +2,7 @@ import great_expectations as gx
 from great_expectations.core.batch import RuntimeBatchRequest
 import pandas as pd
 from data_generator import generate_generation_data
+from validator import MAX_GENERATION_KWH
 
 
 def validate_generation_stats(data: list[dict]) -> tuple[bool, list, object]:
@@ -28,7 +29,7 @@ def validate_generation_stats(data: list[dict]) -> tuple[bool, list, object]:
     validator.expect_column_values_to_be_between(
         column="generation_kwh",
         min_value=0,
-        max_value=10000
+        max_value=MAX_GENERATION_KWH
     )
     validator.expect_column_values_to_not_be_null(column="generation_kwh")
     validator.expect_column_values_to_not_be_null(column="city")

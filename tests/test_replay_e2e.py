@@ -30,7 +30,7 @@ def _kpx_like_items():
     for region in ("서울시", "부산시", "인천시", "대구시", "대전시"):
         for trade_no in range(1, 25):
             hour = trade_no % 24
-            kwh = max(0.0, 300 * (1 - abs(12 - hour) / 6)) if 6 <= hour <= 18 else 0.0
+            kwh = max(0.0, 100 * (1 - abs(12 - hour) / 6)) if 6 <= hour <= 18 else 0.0
             items.append({"tradeYmd": "20261001", "regionNm": region, "tradeNo": str(trade_no), "amgo": str(kwh)})
     return items
 
